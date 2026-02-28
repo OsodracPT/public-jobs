@@ -1,0 +1,13 @@
+services:
+  app:
+    build: .
+    ports:
+      - "8000:8000"
+    volumes:
+      - job-data:/app/data
+    environment:
+      - DB_PATH=/app/data/jobs.db
+    restart: unless-stopped
+
+volumes:
+  job-data:

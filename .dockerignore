@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+venv/
+.venv/
+jobs.db
+.git/
+.claude/
+*.md
+!README.md
+comments

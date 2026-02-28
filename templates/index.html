@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Intl Job Radar — NATO & UN Job Aggregator</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['DM Sans', 'sans-serif'],
+                        mono: ['Space Mono', 'monospace'],
+                    },
+                    colors: {
+                        ink: '#0a0f1a',
+                        paper: '#f4f1ec',
+                        accent: '#1d4ed8',
+                        muted: '#6b7280',
+                        nato: '#003399',
+                        un: '#009edb',
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        * { box-sizing: border-box; }
+        body {
+            font-family: 'DM Sans', sans-serif;
+            background: #f4f1ec;
+            color: #0a0f1a;
+        }
+        .font-mono { font-family: 'Space Mono', monospace; }
+
+        /* Noise texture overlay */
+        body::before {
+            content: '';
+            position: fixed;
+            inset: 0;
+            background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)' opacity='0.03'/%3E%3C/svg%3E");
+            pointer-events: none;
+            z-index: 9999;
+        }
+
+        /* Custom scrollbar */
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: #c4bfb6; border-radius: 3px; }
+
+        /* Job card hover */
+        .job-card {
+            transition: transform 0.15s ease, box-shadow 0.15s ease;
+        }
+        .job-card:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 8px 24px rgba(10, 15, 26, 0.08);
+        }
+
+        /* Source badge */
+        .badge-nato { background: #003399; color: white; }
+        .badge-unjobs { background: #009edb; color: white; }
+        .badge-jobsio { background: #004494; color: white; }
+
+        /* Loading skeleton */
+        .skeleton {
+            background: linear-gradient(90deg, #e8e4de 25%, #ddd8d0 50%, #e8e4de 75%);
+            background-size: 200% 100%;
+            animation: shimmer 1.5s infinite;
+            border-radius: 4px;
+        }
+        @keyframes shimmer {
+            0% { background-position: 200% 0; }
+            100% { background-position: -200% 0; }
+        }
+
+        /* Stagger animation */
+        .job-card {
+            opacity: 0;
+            transform: translateY(12px);
+            animation: fadeUp 0.3s ease forwards;
+        }
+        @keyframes fadeUp {
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        /* Search input focus ring */
+        .search-input:focus {
+            outline: none;
+            box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.15);
+        }
+
+        /* Pill filter */
+        .filter-pill {
+            transition: all 0.15s ease;
+        }
+        .filter-pill.active {
+            background: #0a0f1a;
+            color: #f4f1ec;
+        }
+        .filter-pill:not(.active):hover {
+            background: #ddd8d0;
+        }
+
+        /* Stats counter */
+        @keyframes countUp {
+            from { opacity: 0; transform: translateY(8px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        .stat-number { animation: countUp 0.4s ease forwards; }
+
+        /* Job detail drawer */
+        #job-drawer { display: none; }
+        #job-drawer.open { display: block; }
+        #drawer-panel {
+            transform: translateX(100%);
+            transition: transform 0.28s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+        #job-drawer.open #drawer-panel { transform: translateX(0); }
+        #drawer-backdrop {
+            opacity: 0;
+            transition: opacity 0.28s ease;
+        }
+        #job-drawer.open #drawer-backdrop { opacity: 1; }
+        .description-text { white-space: pre-wrap; line-height: 1.75; }
+    </style>
+</head>
+<body class="min-h-screen">
+
+    <!-- Header -->
+    <header class="border-b border-ink/10 bg-paper/80 backdrop-blur-sm sticky top-0 z-50">
+        <div class="max-w-6xl mx-auto px-6 py-4 flex items-center justify-between">
+            <div class="flex items-center gap-3">
+                <div class="w-8 h-8 bg-ink rounded-full flex items-center justify-center">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#f4f1ec" stroke-width="2.5" stroke-linecap="round">
+                        <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                    </svg>
+                </div>
+                <div>
+                    <h1 class="text-lg font-bold tracking-tight leading-none">Intl Job Radar</h1>
+                    <p class="text-xs text-muted font-mono tracking-wide">NATO · UN · INTERNATIONAL ORGS</p>
+                </div>
+            </div>
+            <div class="flex items-center gap-4">
+                <div id="stats-bar" class="hidden sm:flex items-center gap-4 text-xs text-muted font-mono">
+                    <!-- Filled by JS -->
+                </div>
+                <button onclick="triggerScrape()" id="refresh-btn"
+                    class="text-xs font-mono px-3 py-1.5 border border-ink/20 rounded-full hover:bg-ink hover:text-paper transition-colors"
+                    title="Refresh job listings">
+                    ↻ Refresh
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Search & Filters -->
+    <section class="max-w-6xl mx-auto px-6 pt-8 pb-4">
+        <!-- Search bar -->
+        <div class="relative mb-5">
+            <svg class="absolute left-4 top-1/2 -translate-y-1/2 text-muted" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+            </svg>
+            <input
+                type="text"
+                id="search-input"
+                class="search-input w-full pl-12 pr-4 py-3.5 bg-white rounded-xl border border-ink/10 text-sm placeholder:text-muted/60 font-sans"
+                placeholder="Search jobs — try 'cyber security', 'engineer Belgium', 'UNDP'..."
+                autocomplete="off"
+            >
+        </div>
+
+        <!-- Filter row -->
+        <div class="flex flex-wrap items-center gap-2 mb-2">
+            <span class="text-xs font-mono text-muted mr-1">SOURCE</span>
+            <button data-source="" class="filter-pill active text-xs font-medium px-3 py-1.5 rounded-full border border-ink/10 bg-transparent cursor-pointer">
+                All
+            </button>
+            <button data-source="nato" class="filter-pill text-xs font-medium px-3 py-1.5 rounded-full border border-ink/10 bg-transparent cursor-pointer">
+                🏛 NATO
+            </button>
+            <button data-source="unjobs" class="filter-pill text-xs font-medium px-3 py-1.5 rounded-full border border-ink/10 bg-transparent cursor-pointer">
+                🌐 UN Jobs
+            </button>
+            <button data-source="jobsio" class="filter-pill text-xs font-medium px-3 py-1.5 rounded-full border border-ink/10 bg-transparent cursor-pointer">
+                🇪🇺 Jobs-IO
+            </button>
+
+            <span class="text-xs font-mono text-muted ml-4 mr-1">LOCATION</span>
+            <select id="location-filter"
+                class="text-xs font-medium px-3 py-1.5 rounded-full border border-ink/10 bg-transparent cursor-pointer appearance-none pr-6"
+                style="background-image: url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2212%22 height=%2212%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%236b7280%22 stroke-width=%222%22><polyline points=%226 9 12 15 18 9%22/></svg>'); background-repeat: no-repeat; background-position: right 8px center;">
+                <option value="">All locations</option>
+            </select>
+
+            <span class="text-xs font-mono text-muted ml-4 mr-1">GRADE</span>
+            <select id="grade-filter"
+                class="text-xs font-medium px-3 py-1.5 rounded-full border border-ink/10 bg-transparent cursor-pointer appearance-none pr-6"
+                style="background-image: url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2212%22 height=%2212%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%236b7280%22 stroke-width=%222%22><polyline points=%226 9 12 15 18 9%22/></svg>'); background-repeat: no-repeat; background-position: right 8px center;">
+                <option value="">All grades</option>
+            </select>
+        </div>
+    </section>
+
+    <!-- Results -->
+    <main class="max-w-6xl mx-auto px-6 pb-16">
+        <!-- Results count -->
+        <div class="flex items-center justify-between mb-4">
+            <p id="results-count" class="text-xs font-mono text-muted"></p>
+            <div class="flex items-center gap-3">
+                <label class="text-xs font-mono text-muted">Show</label>
+                <select id="per-page-select"
+                    class="text-xs font-mono px-2 py-1 rounded-lg border border-ink/10 bg-transparent cursor-pointer">
+                    <option value="20">20</option>
+                    <option value="50" selected>50</option>
+                    <option value="100">100</option>
+                    <option value="200">200</option>
+                </select>
+                <p id="page-info" class="text-xs font-mono text-muted"></p>
+            </div>
+        </div>
+
+        <!-- Job list -->
+        <div id="jobs-list" class="space-y-3">
+            <!-- Skeleton loaders (shown initially) -->
+            <div class="skeleton h-28 rounded-xl"></div>
+            <div class="skeleton h-28 rounded-xl"></div>
+            <div class="skeleton h-28 rounded-xl"></div>
+            <div class="skeleton h-28 rounded-xl"></div>
+            <div class="skeleton h-28 rounded-xl"></div>
+        </div>
+
+        <!-- Pagination -->
+        <div id="pagination" class="flex items-center justify-center gap-2 mt-8 hidden">
+            <button onclick="prevPage()" id="prev-btn"
+                class="text-xs font-mono px-4 py-2 border border-ink/15 rounded-lg hover:bg-ink hover:text-paper transition-colors disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-ink"
+                disabled>
+                ← Prev
+            </button>
+            <span id="page-numbers" class="text-xs font-mono text-muted mx-2"></span>
+            <button onclick="nextPage()" id="next-btn"
+                class="text-xs font-mono px-4 py-2 border border-ink/15 rounded-lg hover:bg-ink hover:text-paper transition-colors disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-ink"
+                disabled>
+                Next →
+            </button>
+        </div>
+
+        <!-- Empty state -->
+        <div id="empty-state" class="hidden text-center py-20">
+            <div class="text-5xl mb-4">🔍</div>
+            <p class="text-lg font-medium text-ink/70">No jobs found</p>
+            <p class="text-sm text-muted mt-1">Try a different search term or clear your filters</p>
+        </div>
+
+        <!-- Loading state (for scrape) -->
+        <div id="scrape-notice" class="hidden fixed bottom-6 right-6 bg-ink text-paper px-4 py-3 rounded-xl shadow-lg text-sm font-medium flex items-center gap-2 z-50">
+            <svg class="animate-spin" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/>
+            </svg>
+            Refreshing job listings...
+        </div>
+    </main>
+
+    <!-- Job Detail Drawer -->
+    <div id="job-drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
+        <!-- Backdrop -->
+        <div id="drawer-backdrop" class="fixed inset-0 bg-ink/30 backdrop-blur-sm z-40" onclick="closeJobDetail()"></div>
+        <!-- Panel -->
+        <div id="drawer-panel" class="fixed right-0 top-0 bottom-0 w-full max-w-2xl bg-paper shadow-2xl z-50 flex flex-col">
+            <!-- Drawer header -->
+            <div class="flex items-center justify-between px-8 py-5 border-b border-ink/10 shrink-0">
+                <span id="drawer-source-badge" class="text-[11px] font-mono font-bold px-2.5 py-1 rounded-full tracking-wider uppercase"></span>
+                <button onclick="closeJobDetail()" class="text-muted hover:text-ink transition-colors p-1" aria-label="Close">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                </button>
+            </div>
+            <!-- Drawer body (scrollable) -->
+            <div class="flex-1 overflow-y-auto px-8 py-6">
+                <!-- Loading state -->
+                <div id="drawer-loading" class="hidden space-y-4">
+                    <div class="skeleton h-8 rounded-lg w-3/4"></div>
+                    <div class="skeleton h-4 rounded w-1/2"></div>
+                    <div class="skeleton h-4 rounded w-1/3"></div>
+                    <div class="skeleton h-40 rounded-lg mt-6"></div>
+                </div>
+                <!-- Content -->
+                <div id="drawer-body">
+                    <h2 id="drawer-title" class="text-xl font-bold leading-snug text-ink mb-3"></h2>
+                    <div id="drawer-meta" class="flex flex-wrap gap-x-5 gap-y-1.5 text-sm text-muted mb-5"></div>
+                    <div id="drawer-details" class="hidden mb-6"></div>
+                    <div id="drawer-description" class="text-sm text-ink/80 description-text"></div>
+                </div>
+            </div>
+            <!-- Drawer footer — apply button -->
+            <div class="px-8 py-5 border-t border-ink/10 shrink-0">
+                <a id="drawer-apply-btn" href="#" target="_blank" rel="noopener noreferrer"
+                   class="flex items-center justify-center gap-2 w-full bg-ink text-paper text-sm font-semibold py-3 rounded-xl hover:bg-ink/80 transition-colors">
+                    View full posting &amp; apply
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>
+                </a>
+            </div>
+        </div>
+    </div>
+
+    <script src="/static/app.js"></script>
+</body>
+</html>
