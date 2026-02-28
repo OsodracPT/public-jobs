@@ -17,7 +17,7 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from database import init_db, upsert_jobs, log_scrape, search_jobs, get_stats, get_job
+from database import init_db, upsert_jobs, log_scrape, search_jobs, get_stats, get_job, cleanup_expired_jobs
 from scrapers import NATOScraper, UNJobsScraper, JobsIOScraper
 from scheduler import start_scheduler, stop_scheduler
 
@@ -64,8 +64,11 @@ async def lifespan(app: FastAPI):
     # Run initial scrape in background (don't block server startup)
     asyncio.create_task(run_all_scrapers())
 
-    # Start weekly scheduler
-    start_scheduler(run_all_scrapers)
+    # Run initial cleanup of expired jobs
+    cleanup_expired_jobs()
+
+    # Start weekly scraper + daily cleanup scheduler
+    start_scheduler(run_all_scrapers, cleanup_fn=cleanup_expired_jobs)
 
     yield
 
@@ -143,4 +146,4 @@ async def api_scrape():
 # ─── Main ────────────────────────────────────────────────────────────────────
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("app:app", host="0.0.0.0", port=8000, reload=True)
+    uvicorn.run("app:app", host="0.0.0.0", port=8000)
