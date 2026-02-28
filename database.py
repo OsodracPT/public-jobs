@@ -194,6 +194,63 @@ def search_jobs(
     }
 
 
+def cleanup_expired_jobs() -> int:
+    """Delete jobs whose deadline has passed. Returns count of deleted rows."""
+    import logging
+    import re
+    logger = logging.getLogger(__name__)
+
+    conn = get_connection()
+    try:
+        rows = conn.execute(
+            "SELECT id, deadline FROM jobs WHERE deadline <> ''"
+        ).fetchall()
+
+        today = datetime.now().date()
+        expired_ids = []
+
+        for row in rows:
+            parsed = _parse_deadline(row["deadline"])
+            if parsed and parsed < today:
+                expired_ids.append(row["id"])
+
+        if expired_ids:
+            placeholders = ",".join("?" for _ in expired_ids)
+            conn.execute(f"DELETE FROM jobs WHERE id IN ({placeholders})", expired_ids)
+            conn.commit()
+            logger.info(f"Cleaned up {len(expired_ids)} expired jobs")
+
+        return len(expired_ids)
+    finally:
+        conn.close()
+
+
+def _parse_deadline(deadline: str):
+    """Parse deadline string to a date object. Returns None if unparseable."""
+    from datetime import date
+
+    # NATO format: "09-Apr-2026, 12:59:00 AM"
+    for fmt in ("%d-%b-%Y, %I:%M:%S %p", "%d-%b-%Y"):
+        try:
+            return datetime.strptime(deadline.strip(), fmt).date()
+        except ValueError:
+            continue
+
+    # JobsIO format: "11.03.2026"
+    try:
+        return datetime.strptime(deadline.strip(), "%d.%m.%Y").date()
+    except ValueError:
+        pass
+
+    # ISO format: "2026-03-11"
+    try:
+        return datetime.strptime(deadline.strip(), "%Y-%m-%d").date()
+    except ValueError:
+        pass
+
+    return None
+
+
 def get_job(job_id: int) -> dict | None:
     """Fetch a single job by primary key."""
     conn = get_connection()
