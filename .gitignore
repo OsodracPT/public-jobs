@@ -17,3 +17,9 @@ venv/
 
 # Claude
 .claude/
+
+# Logs
+*.log
+
+# Personal relevance profile (see digest_config.py)
+profile.txt

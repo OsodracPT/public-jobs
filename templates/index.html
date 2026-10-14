@@ -63,7 +63,27 @@
         /* Source badge */
         .badge-nato { background: #003399; color: white; }
         .badge-unjobs { background: #009edb; color: white; }
-        .badge-jobsio { background: #004494; color: white; }
+        .badge-eurobrussels { background: #004494; color: white; }
+        .badge-emsa { background: #0b6e4f; color: white; }
+        .badge-interpol { background: #1b3a6b; color: white; }
+        .badge-impactpool { background: #6d28d9; color: white; }
+
+        /* Relevance score badge — heat scale */
+        .score-badge {
+            font-family: 'Space Mono', monospace;
+            font-weight: 700;
+            font-size: 11px;
+            padding: 2px 8px;
+            border-radius: 9999px;
+            line-height: 1.4;
+            white-space: nowrap;
+        }
+        .score-9, .score-10 { background: #14532d; color: white; }
+        .score-7, .score-8  { background: #166534; color: white; }
+        .score-5, .score-6  { background: #ca8a04; color: white; }
+        .score-3, .score-4  { background: #c2410c; color: white; }
+        .score-0, .score-1, .score-2 { background: #7f1d1d; color: white; }
+        .score-na { background: rgba(10,15,26,0.06); color: #6b7280; }
 
         /* Loading skeleton */
         .skeleton {
@@ -185,8 +205,17 @@
             <button data-source="unjobs" class="filter-pill text-xs font-medium px-3 py-1.5 rounded-full border border-ink/10 bg-transparent cursor-pointer">
                 🌐 UN Jobs
             </button>
-            <button data-source="jobsio" class="filter-pill text-xs font-medium px-3 py-1.5 rounded-full border border-ink/10 bg-transparent cursor-pointer">
-                🇪🇺 Jobs-IO
+            <button data-source="eurobrussels" class="filter-pill text-xs font-medium px-3 py-1.5 rounded-full border border-ink/10 bg-transparent cursor-pointer">
+                🇪🇺 EuroBrussels
+            </button>
+            <button data-source="emsa" class="filter-pill text-xs font-medium px-3 py-1.5 rounded-full border border-ink/10 bg-transparent cursor-pointer">
+                ⚓ EMSA
+            </button>
+            <button data-source="interpol" class="filter-pill text-xs font-medium px-3 py-1.5 rounded-full border border-ink/10 bg-transparent cursor-pointer">
+                🚓 INTERPOL
+            </button>
+            <button data-source="impactpool" class="filter-pill text-xs font-medium px-3 py-1.5 rounded-full border border-ink/10 bg-transparent cursor-pointer">
+                🌍 Impactpool
             </button>
 
             <span class="text-xs font-mono text-muted ml-4 mr-1">LOCATION</span>
@@ -208,9 +237,15 @@
     <!-- Results -->
     <main class="max-w-6xl mx-auto px-6 pb-16">
         <!-- Results count -->
-        <div class="flex items-center justify-between mb-4">
+        <div class="flex items-center justify-between mb-4 flex-wrap gap-2">
             <p id="results-count" class="text-xs font-mono text-muted"></p>
-            <div class="flex items-center gap-3">
+            <div class="flex items-center gap-3 flex-wrap">
+                <label class="text-xs font-mono text-muted">Sort</label>
+                <select id="sort-select"
+                    class="text-xs font-mono px-2 py-1 rounded-lg border border-ink/10 bg-transparent cursor-pointer">
+                    <option value="newest" selected>Newest</option>
+                    <option value="relevance">Relevance (claude)</option>
+                </select>
                 <label class="text-xs font-mono text-muted">Show</label>
                 <select id="per-page-select"
                     class="text-xs font-mono px-2 py-1 rounded-lg border border-ink/10 bg-transparent cursor-pointer">

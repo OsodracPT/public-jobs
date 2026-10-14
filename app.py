@@ -17,9 +17,12 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from database import init_db, upsert_jobs, log_scrape, search_jobs, get_stats, get_job, cleanup_expired_jobs
-from scrapers import NATOScraper, UNJobsScraper, JobsIOScraper
+from database import (init_db, upsert_jobs, log_scrape, search_jobs, get_stats, get_job,
+                      cleanup_expired_jobs, mark_duplicates)
+from scrapers import (NATOScraper, UNJobsScraper, EuroBrusselsScraper, EMSAScraper,
+                      InterpolScraper, ImpactpoolScraper)
 from scheduler import start_scheduler, stop_scheduler
+from analyzer import build_digest, format_digest_message, score_unscored_jobs
 
 # ─── Logging ─────────────────────────────────────────────────────────────────
 logging.basicConfig(
@@ -29,11 +32,17 @@ logging.basicConfig(
 logger = logging.getLogger("app")
 
 # ─── Scrapers registry ──────────────────────────────────────────────────────
-# Add new scrapers here — they'll automatically run on schedule
+# Add new scrapers here — they'll automatically run on schedule.
+# Order is also duplicate priority (see mark_duplicates): when the same post is
+# on several sources, the earliest source's row is kept. Employers' own sites
+# first, then aggregators, Impactpool (listing-only, no descriptions) last.
 SCRAPERS = [
     NATOScraper(),
+    EMSAScraper(),
+    InterpolScraper(),
+    EuroBrusselsScraper(),
     UNJobsScraper(),
-    JobsIOScraper(),
+    ImpactpoolScraper(),
 ]
 
 
@@ -53,6 +62,20 @@ async def run_all_scrapers():
             log_scrape(scraper.name, 0, "error", str(e))
     logger.info("Scrape complete.")
 
+    # Hide the same post seen on several sources before scoring, so each is scored once.
+    try:
+        mark_duplicates([s.name for s in SCRAPERS])
+    except Exception as e:
+        logger.error(f"Duplicate marking failed: {e}")
+
+    # Score newly scraped (unscored) jobs via claude CLI so the WebUI relevance
+    # ranking stays current. Errors here must not break the scrape pipeline.
+    try:
+        result = await score_unscored_jobs()
+        logger.info(f"Auto-score after scrape: {result}")
+    except Exception as e:
+        logger.warning(f"Auto-score after scrape failed: {e}")
+
 
 # ─── App lifecycle ───────────────────────────────────────────────────────────
 @asynccontextmanager
@@ -62,12 +85,16 @@ async def lifespan(app: FastAPI):
     logger.info("Database initialized")
 
     # Run initial scrape in background (don't block server startup)
-    asyncio.create_task(run_all_scrapers())
+    _bg = asyncio.create_task(run_all_scrapers())
+    _bg.add_done_callback(
+        lambda t: t.exception() and logger.error(f"Startup scrape task crashed: {t.exception()}")
+    )
 
     # Run initial cleanup of expired jobs
     cleanup_expired_jobs()
 
-    # Start weekly scraper + daily cleanup scheduler
+    # Start weekly scraper + daily cleanup. The weekly digest is delivered by the
+    # jobs-digest Nostr bot (cron → ~/jobs-digest-bot/bot.mjs send → /api/digest/preview → NIP-17 DM).
     start_scheduler(run_all_scrapers, cleanup_fn=cleanup_expired_jobs)
 
     yield
@@ -79,7 +106,7 @@ async def lifespan(app: FastAPI):
 # ─── FastAPI app ─────────────────────────────────────────────────────────────
 app = FastAPI(
     title="Job Aggregator",
-    description="Aggregates jobs from UNjobs.org and NATO Taleo",
+    description="Aggregates jobs from NATO Taleo, UNjobs.org, EuroBrussels, EMSA, INTERPOL and Impactpool",
     lifespan=lifespan,
 )
 
@@ -103,11 +130,13 @@ async def index():
 @app.get("/api/jobs")
 async def api_jobs(
     q: str = Query("", description="Search query"),
-    source: str = Query("", description="Filter by source: nato, unjobs, jobsio"),
+    source: str = Query("", description="Filter by source: nato, unjobs, eurobrussels, emsa, interpol, impactpool"),
     location: str = Query("", description="Filter by location"),
     grade: str = Query("", description="Filter by grade"),
     page: int = Query(1, ge=1, description="Page number"),
     per_page: int = Query(20, ge=1, le=200, description="Results per page"),
+    sort: str = Query("newest", description="Sort order: 'newest' or 'relevance'"),
+    min_score: int = Query(0, ge=0, le=10, description="Minimum relevance score"),
 ):
     """Search and filter jobs."""
     results = search_jobs(
@@ -117,8 +146,17 @@ async def api_jobs(
         grade=grade,
         page=page,
         per_page=per_page,
+        sort=sort,
+        min_score=min_score,
     )
     return JSONResponse(content=results)
+
+
+@app.post("/api/score")
+async def api_score():
+    """Trigger relevance scoring for all jobs that don't yet have a score."""
+    asyncio.create_task(score_unscored_jobs())
+    return JSONResponse(content={"status": "started", "message": "Scoring running in background"})
 
 
 @app.get("/api/jobs/{job_id}")
@@ -143,7 +181,20 @@ async def api_scrape():
     return JSONResponse(content={"status": "started", "message": "Scrape running in background"})
 
 
+@app.get("/api/digest/preview")
+async def api_digest_preview():
+    """Build the digest (score recent jobs) but don't send. Returns the rendered DM."""
+    digest = await build_digest()
+    return JSONResponse(content={
+        "window_days": digest["window_days"],
+        "total_recent": digest["total_recent"],
+        "scored": digest["scored"],
+        "top": digest["top"],
+        "message": format_digest_message(digest),
+    })
+
+
 # ─── Main ────────────────────────────────────────────────────────────────────
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("app:app", host="0.0.0.0", port=8000)
+    uvicorn.run("app:app", host="0.0.0.0", port=8069)

@@ -2,6 +2,7 @@
 scheduler.py — Background job scheduler.
 
 Runs scraper tasks on a weekly schedule using APScheduler.
+All cron triggers run in the Europe/Brussels timezone (CET/CEST).
 """
 
 import logging
@@ -10,7 +11,9 @@ from apscheduler.triggers.cron import CronTrigger
 
 logger = logging.getLogger(__name__)
 
-scheduler = AsyncIOScheduler()
+TZ = "Europe/Brussels"
+
+scheduler = AsyncIOScheduler(timezone=TZ)
 
 
 def start_scheduler(scrape_fn, cleanup_fn=None):
@@ -18,32 +21,30 @@ def start_scheduler(scrape_fn, cleanup_fn=None):
     Start the background scheduler.
 
     Args:
-        scrape_fn: An async function that runs all scrapers.
-                   Will be called on schedule.
-        cleanup_fn: Optional sync function to clean up expired jobs.
-                    Will run daily at 02:00 UTC.
+        scrape_fn: Async function that runs all scrapers (Mon 06:00 Brussels).
+        cleanup_fn: Optional sync function to clean expired jobs (daily 02:00 Brussels).
     """
-    # Run every Monday at 06:00 UTC
     scheduler.add_job(
         scrape_fn,
-        trigger=CronTrigger(day_of_week="mon", hour=6, minute=0),
+        trigger=CronTrigger(day_of_week="mon", hour=6, minute=0, timezone=TZ),
         id="weekly_scrape",
         name="Weekly job scrape",
         replace_existing=True,
+        misfire_grace_time=3600,
     )
 
-    # Clean up expired jobs daily at 02:00 UTC
     if cleanup_fn:
         scheduler.add_job(
             cleanup_fn,
-            trigger=CronTrigger(hour=2, minute=0),
+            trigger=CronTrigger(hour=2, minute=0, timezone=TZ),
             id="daily_cleanup",
             name="Daily expired job cleanup",
             replace_existing=True,
+            misfire_grace_time=3600,
         )
 
     scheduler.start()
-    logger.info("Scheduler started — scrape: Monday 06:00 UTC, cleanup: daily 02:00 UTC")
+    logger.info(f"Scheduler started — scrape: Mon 06:00, cleanup: daily 02:00 {TZ}")
 
 
 def stop_scheduler():

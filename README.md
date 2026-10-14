@@ -1,6 +1,6 @@
 # Intl Job Radar
 
-Job aggregator that scrapes **NATO Taleo**, **UNjobs.org**, and **Jobs-IO.de** (German Federal Foreign Office international job portal), stores results in SQLite, and serves them via a FastAPI web UI with search, filtering, and pagination.
+Job aggregator that scrapes **NATO Taleo**, **UNjobs.org**, **EuroBrussels**, **EMSA** (European Maritime Safety Agency, Lisbon), **INTERPOL** and **Impactpool**, stores results in SQLite (same post on several sources is kept once), and serves them via a FastAPI web UI with search, filtering, and pagination.
 
 ## Architecture
 
@@ -13,7 +13,10 @@ public-jobs/
 │   ├── base.py             # Abstract scraper interface
 │   ├── nato.py             # NATO Taleo RSS feed parser
 │   ├── unjobs.py           # UNjobs.org HTML scraper
-│   └── jobsio.py           # Jobs-IO.de keyword search scraper
+│   ├── eurobrussels.py     # EuroBrussels.com category scraper
+│   ├── emsa.py             # EMSA vacancies RSS + notice pages
+│   ├── interpol.py         # INTERPOL careers (SuccessFactors) search pages
+│   └── impactpool.py       # Impactpool.org search listing (no detail pages)
 ├── scheduler.py            # Weekly refresh scheduler (APScheduler)
 ├── static/
 │   └── app.js              # Frontend JS (search, filters, rendering)
@@ -54,8 +57,13 @@ docker compose up -d --build
 | Source | Method | Notes |
 |--------|--------|-------|
 | NATO Taleo | RSS feeds + detail pages | Multiple feeds by job field and location. Two-phase: RSS stubs then detail page enrichment for salary, grade, deadline. |
-| UNjobs.org | HTML scraping + detail pages | Server-rendered listing pages. Two-phase: listing links then individual vacancy pages for descriptions. |
-| Jobs-IO.de | POST keyword search | German Federal Foreign Office portal. Single-phase: POST searches with sysadmin/cybersecurity keywords. |
+| UNjobs.org | HTML scraping + detail pages | Server-rendered listing pages, newest first. Two-phase: walks listing pages back `MAX_AGE_DAYS` (all UN jobs, unfiltered), then vacancy pages for descriptions. |
+| EuroBrussels | HTML scraping + detail pages | Every category page (whole site, ~100 jobs), then `/job_display/<id>` for descriptions. |
+| EMSA | RSS feed + notice pages | Open calls from the EMSA recruitment RSS; notice pages give grade, unit, duties and requirements. |
+| INTERPOL | HTML scraping + detail pages | SuccessFactors career site search pages (all posts), then job pages for description and deadline. RSS is under robots-disallowed `/services/`. |
+| Impactpool | HTML listing only | ~3,500 IO/EU/NGO posts, 100 per search page. Successor of Jobs-IO.de (German Foreign Office job pool). No detail pages; title/org/location/grade only. |
+
+The same post often appears on several sources (Impactpool ↔ UNjobs, INTERPOL, EMSA, EuroBrussels). After each scrape `database.mark_duplicates()` flags copies via `duplicate_of`; the row from the source listed first in `SCRAPERS` (`app.py`) is kept. Flagged rows are not scored and are hidden from search, stats and the digest.
 
 ## Scraping Schedule
 
@@ -78,7 +86,7 @@ docker compose up -d --build
 | Param | Type | Description |
 |-------|------|-------------|
 | `q` | string | Full-text search across title, organization, description, location |
-| `source` | string | Filter by source: `nato`, `unjobs`, `jobsio` |
+| `source` | string | Filter by source: `nato`, `unjobs`, `eurobrussels`, `emsa`, `interpol`, `impactpool` |
 | `location` | string | Filter by location (partial match) |
 | `grade` | string | Filter by grade (partial match) |
 | `page` | int | Page number (default: 1) |
@@ -98,7 +106,7 @@ Each job dict should contain:
 {
     "title": str,           # required
     "url": str,             # required, used as unique key
-    "source": str,          # required, e.g. "nato", "unjobs", "jobsio"
+    "source": str,          # required, e.g. "nato", "unjobs", "emsa"
     "organization": str,
     "location": str,
     "description": str,
@@ -115,8 +123,8 @@ Each job dict should contain:
 | Setting | Location | Description |
 |---------|----------|-------------|
 | `NATO_RSS_FEEDS` | `scrapers/nato.py` | List of RSS feed URLs to pull from |
-| `PAGES_TO_SCRAPE` | `scrapers/unjobs.py` | Number of UNjobs listing pages to scrape |
-| `KEYWORDS` | `scrapers/jobsio.py` | Search keywords for Jobs-IO.de |
+| `MAX_AGE_DAYS` | `scrapers/unjobs.py` | How far back to walk UNjobs listing pages |
+| Relevance profile | `profile.txt` (gitignored) or `USER_PROFILE` env | Who jobs are scored for; template in `digest_config.py` |
 | `DB_PATH` | env var or `database.py` | SQLite database path (default: `./jobs.db`) |
 | Scheduler | `scheduler.py` | Cron trigger for weekly scrapes |
 

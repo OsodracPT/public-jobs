@@ -2,20 +2,22 @@
 unjobs.py — UNjobs.org HTML scraper.
 
 UNjobs.org is server-rendered, so we can parse it with BeautifulSoup.
-We scrape the main listing pages and extract job metadata.
+Listing pages are ordered by last update, newest first (~150 jobs/day).
 
-The site structure (as of 2025):
+The site structure (as of 2026):
   - Main listings: https://unjobs.org/
-  - Paginated:     https://unjobs.org/?page=2
+  - Paginated:     https://unjobs.org/?page=2   (25 jobs/page, site stops at page 40)
+  - Listing entry: <div class="job"><a class="jtitle" href=".../vacancies/N">Title</a>
+                   <br>ORG - Full name<br>Updated: <time datetime="...Z">
   - Detail page:   https://unjobs.org/vacancies/1234567890
 
-Adjust PAGES_TO_SCRAPE to control how many pages we pull.
+Pages are walked until entries are older than MAX_AGE_DAYS, so a weekly
+scrape covers the whole week instead of only the newest few pages.
 """
 
 import asyncio
-import re
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 import httpx
 from bs4 import BeautifulSoup
@@ -26,7 +28,8 @@ logger = logging.getLogger(__name__)
 
 # ─── Configuration ───────────────────────────────────────────────────────────
 UNJOBS_BASE = "https://unjobs.org"
-PAGES_TO_SCRAPE = 5  # Each page has ~20-30 jobs. Increase for more coverage.
+MAX_AGE_DAYS = 7     # Walk listing pages back this far (matches the weekly scrape)
+MAX_PAGES = 40       # UNjobs does not serve pages beyond 40
 REQUEST_DELAY = 1.0  # Seconds between listing page requests
 DETAIL_DELAY = 0.5   # Seconds between detail page requests
 
@@ -34,11 +37,12 @@ DETAIL_DELAY = 0.5   # Seconds between detail page requests
 class UNJobsScraper(BaseScraper):
     name = "unjobs"
 
-    def __init__(self, pages: int = PAGES_TO_SCRAPE):
-        self.pages = pages
+    def __init__(self, max_age_days: int = MAX_AGE_DAYS):
+        self.max_age_days = max_age_days
 
     async def scrape(self) -> list[dict]:
         jobs = {}
+        cutoff = datetime.now(timezone.utc) - timedelta(days=self.max_age_days)
 
         async with httpx.AsyncClient(
             timeout=30,
@@ -49,20 +53,25 @@ class UNJobsScraper(BaseScraper):
                 "Accept-Language": "en-US,en;q=0.5",
             }
         ) as client:
-            # Phase 1: collect job stubs from listing pages
-            for page_num in range(1, self.pages + 1):
+            # Phase 1: collect job stubs from listing pages until past the cutoff
+            for page_num in range(1, MAX_PAGES + 1):
                 try:
                     url = f"{UNJOBS_BASE}/" if page_num == 1 else f"{UNJOBS_BASE}/?page={page_num}"
                     resp = await client.get(url)
                     resp.raise_for_status()
                     page_jobs = self._parse_listing_page(resp.text)
-                    for job in page_jobs:
-                        if job["url"] not in jobs:
-                            jobs[job["url"]] = job
-                    logger.info(f"UNjobs page {page_num} → {len(page_jobs)} items")
-                    await asyncio.sleep(REQUEST_DELAY)
                 except Exception as e:
                     logger.warning(f"UNjobs page {page_num} failed: {e}")
+                    continue
+                if not page_jobs:
+                    break
+                fresh = [(job, updated) for job, updated in page_jobs if updated is None or updated >= cutoff]
+                for job, _ in fresh:
+                    jobs.setdefault(job["url"], job)
+                logger.info(f"UNjobs page {page_num} → {len(page_jobs)} items ({len(fresh)} within {self.max_age_days}d)")
+                if len(fresh) < len(page_jobs):
+                    break
+                await asyncio.sleep(REQUEST_DELAY)
 
             # Phase 2: fetch each detail page to get the full description
             job_list = list(jobs.values())
@@ -75,7 +84,7 @@ class UNJobsScraper(BaseScraper):
                     await asyncio.sleep(DETAIL_DELAY)
                 except Exception as e:
                     logger.warning(f"UNjobs detail failed {job['url']}: {e}")
-                if (i + 1) % 20 == 0:
+                if (i + 1) % 100 == 0:
                     logger.info(f"UNjobs descriptions: {i + 1}/{len(job_list)}")
 
         logger.info(f"UNjobs total unique jobs: {len(jobs)}")
@@ -118,98 +127,47 @@ class UNJobsScraper(BaseScraper):
 
         return ""
 
-    def _parse_listing_page(self, html: str) -> list[dict]:
-        """Parse a UNjobs listing page into job dicts."""
+    def _parse_listing_page(self, html: str) -> list[tuple[dict, datetime | None]]:
+        """Parse a UNjobs listing page into (job dict, last-updated time) pairs."""
         soup = BeautifulSoup(html, "lxml")
         items = []
 
-        # UNjobs lists jobs in a structured format.
-        # We look for the common patterns: job links with titles,
-        # organization names, locations, dates, and duty stations.
-
-        # Strategy 1: Look for table rows or list items with job data
-        # The site typically has a list of <a> links to vacancy pages
-        # with associated metadata.
-
-        # Try to find job entries — unjobs.org uses various layouts
-        # We'll try multiple selectors for robustness
-
-        # Pattern: links matching /vacancies/ or /duty_stations/ etc.
-        vacancy_links = soup.find_all("a", href=re.compile(r"/vacancies/"))
-
-        seen_urls = set()
-        for link in vacancy_links:
-            href = link.get("href", "")
-            if not href:
+        for div in soup.select("div.job"):
+            link = div.select_one("a.jtitle")
+            if not link or not link.get("href"):
                 continue
-
-            full_url = href if href.startswith("http") else f"{UNJOBS_BASE}{href}"
-
-            if full_url in seen_urls:
-                continue
-            seen_urls.add(full_url)
-
             title = link.get_text(strip=True)
-            if not title or len(title) < 5:
+            if len(title) < 5:
                 continue
 
-            # Try to extract surrounding context for org, location, date
-            parent = link.find_parent(["tr", "li", "div", "article"])
+            # Organization is the text line right after the title link
             org = ""
-            location = ""
-            date_posted = ""
-            deadline = ""
+            for node in link.next_siblings:
+                text = node.get_text(strip=True) if hasattr(node, "get_text") else str(node).strip()
+                if text and not text.startswith("Updated"):
+                    org = text
+                    break
 
-            if parent:
-                text = parent.get_text(" ", strip=True)
-
-                # Try to find organization (often a known UN org name)
-                org_match = re.search(
-                    r"(UN\w+|UNICEF|UNDP|WHO|UNHCR|WFP|UNESCO|UNOPS|ILO|FAO|"
-                    r"IAEA|IMO|ITU|WIPO|UNIDO|IFAD|UNODC|UN Women|"
-                    r"OCHA|UNFPA|UNEP|UN-Habitat|UNCTAD|ITC|"
-                    r"World Bank|IMF|NATO|OSCE|ICC|ICJ)",
-                    text
-                )
-                if org_match:
-                    org = org_match.group(1)
-
-                # Try date patterns
-                date_match = re.search(
-                    r"(\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{4})",
-                    text
-                )
-                if date_match:
-                    try:
-                        dt = datetime.strptime(date_match.group(1), "%d %b %Y")
-                        date_posted = dt.strftime("%Y-%m-%d")
-                    except ValueError:
-                        try:
-                            dt = datetime.strptime(date_match.group(1), "%d %B %Y")
-                            date_posted = dt.strftime("%Y-%m-%d")
-                        except ValueError:
-                            pass
-
-                # Look for location patterns
-                loc_match = re.search(
-                    r"(?:Duty Station|Location)[:\s]+([A-Z][a-zA-Z\s,()-]+?)(?:\s*[|\-•]|\s*$)",
-                    text
-                )
-                if loc_match:
-                    location = loc_match.group(1).strip()
+            updated = None
+            time_el = div.select_one("time[datetime]")
+            if time_el:
+                try:
+                    updated = datetime.fromisoformat(time_el["datetime"].replace("Z", "+00:00"))
+                except ValueError:
+                    pass
 
             job = {
                 "title": title,
                 "organization": org,
-                "location": location,
-                "url": full_url,
+                "location": "",
+                "url": link["href"] if link["href"].startswith("http") else f"{UNJOBS_BASE}{link['href']}",
                 "description": "",
                 "source": "unjobs",
-                "date_posted": date_posted,
+                "date_posted": updated.strftime("%Y-%m-%d") if updated else "",
                 "category": "",
                 "grade": "",
-                "deadline": deadline,
+                "deadline": "",
             }
-            items.append(job)
+            items.append((job, updated))
 
         return items

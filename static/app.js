@@ -11,6 +11,7 @@ const state = {
     source: "",
     location: "",
     grade: "",
+    sort: "newest",
     page: 1,
     perPage: 50,
     total: 0,
@@ -43,6 +44,7 @@ async function fetchJobs() {
     if (state.source) params.set("source", state.source);
     if (state.location) params.set("location", state.location);
     if (state.grade) params.set("grade", state.grade);
+    if (state.sort) params.set("sort", state.sort);
     params.set("page", state.page);
     params.set("per_page", state.perPage);
 
@@ -141,12 +143,22 @@ function renderJobs() {
     }
 }
 
+// Per-source labels: short badge text, drawer badge text, site name for the apply button.
+// Badge colours are the .badge-<source> classes in index.html.
+const SOURCES = {
+    nato: { short: "NATO", long: "NATO", site: "NATO Taleo" },
+    unjobs: { short: "UN", long: "UN Jobs", site: "UNjobs.org" },
+    eurobrussels: { short: "EB", long: "EuroBrussels", site: "EuroBrussels" },
+    emsa: { short: "EMSA", long: "EMSA Lisbon", site: "EMSA" },
+    interpol: { short: "IPOL", long: "INTERPOL", site: "INTERPOL Careers" },
+    impactpool: { short: "IP", long: "Impactpool", site: "Impactpool" },
+};
+const sourceInfo = src => SOURCES[src] || { short: src, long: src, site: src };
+
 function renderJobCard(job, index) {
-    const sourceBadge = job.source === "nato"
-        ? `<span class="badge-nato text-[10px] font-mono font-bold px-2 py-0.5 rounded-full tracking-wider uppercase">NATO</span>`
-        : job.source === "jobsio"
-        ? `<span class="badge-jobsio text-[10px] font-mono font-bold px-2 py-0.5 rounded-full tracking-wider uppercase">EU</span>`
-        : `<span class="badge-unjobs text-[10px] font-mono font-bold px-2 py-0.5 rounded-full tracking-wider uppercase">UN</span>`;
+    const sourceBadge = `<span class="badge-${escapeHtml(job.source)} text-[10px] font-mono font-bold px-2 py-0.5 rounded-full tracking-wider uppercase">${escapeHtml(sourceInfo(job.source).short)}</span>`;
+
+    const scoreBadge = renderScoreBadge(job);
 
     const date = job.date_posted
         ? formatDate(job.date_posted)
@@ -178,6 +190,7 @@ function renderJobCard(job, index) {
             <div class="flex items-start justify-between gap-3">
                 <div class="flex-1 min-w-0">
                     <div class="flex items-center gap-2 mb-1.5 flex-wrap">
+                        ${scoreBadge}
                         ${sourceBadge}
                         ${grade}
                         ${deadline}
@@ -200,6 +213,16 @@ function renderJobCard(job, index) {
             </div>
         </div>
     `;
+}
+
+function renderScoreBadge(job) {
+    if (job.relevance_score == null) return "";
+    const s = job.relevance_score;
+    const cls = `score-${Math.max(0, Math.min(10, s))}`;
+    const reason = job.relevance_reason
+        ? ` title="${escapeHtml(job.relevance_reason)}"`
+        : "";
+    return `<span class="score-badge ${cls}"${reason}>★ ${s}/10</span>`;
 }
 
 // ─── Job Detail Drawer ───────────────────────────────────────────────────────
@@ -239,19 +262,28 @@ function closeJobDetail() {
 function renderJobDetail(job) {
     // Source badge
     const badge = document.getElementById("drawer-source-badge");
-    if (job.source === "nato") {
-        badge.textContent = "NATO";
-        badge.className = "badge-nato text-[11px] font-mono font-bold px-2.5 py-1 rounded-full tracking-wider uppercase";
-    } else if (job.source === "jobsio") {
-        badge.textContent = "EU / Jobs-IO";
-        badge.className = "badge-jobsio text-[11px] font-mono font-bold px-2.5 py-1 rounded-full tracking-wider uppercase";
-    } else {
-        badge.textContent = "UN Jobs";
-        badge.className = "badge-unjobs text-[11px] font-mono font-bold px-2.5 py-1 rounded-full tracking-wider uppercase";
-    }
+    badge.textContent = sourceInfo(job.source).long;
+    badge.className = `badge-${job.source} text-[11px] font-mono font-bold px-2.5 py-1 rounded-full tracking-wider uppercase`;
 
     // Title
     document.getElementById("drawer-title").textContent = job.title || "";
+
+    // Relevance score (if scored). Insert/replace a panel above meta row.
+    const oldScore = document.getElementById("drawer-score");
+    if (oldScore) oldScore.remove();
+    if (job.relevance_score != null) {
+        const titleEl = document.getElementById("drawer-title");
+        const scoreEl = document.createElement("div");
+        scoreEl.id = "drawer-score";
+        scoreEl.className = "flex items-center gap-2 mb-3";
+        const cls = `score-${Math.max(0, Math.min(10, job.relevance_score))}`;
+        scoreEl.innerHTML =
+            `<span class="score-badge ${cls}">★ ${job.relevance_score}/10 relevance</span>` +
+            (job.relevance_reason
+                ? `<span class="text-xs text-muted italic">${escapeHtml(job.relevance_reason)}</span>`
+                : "");
+        titleEl.parentNode.insertBefore(scoreEl, titleEl.nextSibling);
+    }
 
     // Meta row: org, location, date posted
     const metaParts = [];
@@ -300,8 +332,7 @@ function renderJobDetail(job) {
     // Apply button
     const applyBtn = document.getElementById("drawer-apply-btn");
     applyBtn.href = safeUrl(job.url);
-    const sourceNames = { nato: "NATO Taleo", unjobs: "UNjobs.org", jobsio: "Jobs-IO.de" };
-    const sourceName = sourceNames[job.source] || job.source;
+    const sourceName = sourceInfo(job.source).site;
     applyBtn.innerHTML = `View full posting &amp; apply on ${escapeHtml(sourceName)}
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>`;
 }
@@ -327,8 +358,7 @@ function renderStats(data) {
     }
     if (data.sources) {
         for (const [src, count] of Object.entries(data.sources)) {
-            const label = src === "nato" ? "NATO" : src === "jobsio" ? "EU" : "UN";
-            parts.push(`${label}: ${count}`);
+            parts.push(`${escapeHtml(sourceInfo(src).short)}: ${count}`);
         }
     }
     if (data.last_scrapes) {
@@ -482,6 +512,13 @@ gradeFilter.addEventListener("change", () => {
 // Per-page selector
 document.getElementById("per-page-select").addEventListener("change", (e) => {
     state.perPage = parseInt(e.target.value, 10);
+    state.page = 1;
+    fetchJobs();
+});
+
+// Sort selector
+document.getElementById("sort-select").addEventListener("change", (e) => {
+    state.sort = e.target.value;
     state.page = 1;
     fetchJobs();
 });
