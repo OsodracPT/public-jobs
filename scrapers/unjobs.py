@@ -12,7 +12,8 @@ The site structure (as of 2026):
   - Detail page:   https://unjobs.org/vacancies/1234567890
 
 Pages are walked until entries are older than MAX_AGE_DAYS, so a weekly
-scrape covers the whole week instead of only the newest few pages.
+scrape covers the whole week instead of only the newest few pages. Only IT
+titles (keywords.is_it_title) are kept and have their detail pages fetched.
 """
 
 import asyncio
@@ -23,6 +24,7 @@ import httpx
 from bs4 import BeautifulSoup
 
 from .base import BaseScraper
+from .keywords import is_it_title
 
 logger = logging.getLogger(__name__)
 
@@ -66,9 +68,11 @@ class UNJobsScraper(BaseScraper):
                 if not page_jobs:
                     break
                 fresh = [(job, updated) for job, updated in page_jobs if updated is None or updated >= cutoff]
-                for job, _ in fresh:
+                kept = [job for job, _ in fresh if is_it_title(job["title"])]
+                for job in kept:
                     jobs.setdefault(job["url"], job)
-                logger.info(f"UNjobs page {page_num} → {len(page_jobs)} items ({len(fresh)} within {self.max_age_days}d)")
+                logger.info(f"UNjobs page {page_num} → {len(page_jobs)} items "
+                            f"({len(fresh)} within {self.max_age_days}d, {len(kept)} IT titles)")
                 if len(fresh) < len(page_jobs):
                     break
                 await asyncio.sleep(REQUEST_DELAY)

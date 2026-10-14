@@ -35,7 +35,7 @@ logger = logging.getLogger("app")
 # Add new scrapers here — they'll automatically run on schedule.
 # Order is also duplicate priority (see mark_duplicates): when the same post is
 # on several sources, the earliest source's row is kept. Employers' own sites
-# first, then aggregators, Impactpool (listing-only, no descriptions) last.
+# first, then aggregators, Impactpool (IT-keyword titles only) last.
 SCRAPERS = [
     NATOScraper(),
     EMSAScraper(),

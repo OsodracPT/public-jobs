@@ -25,7 +25,7 @@ No tests, linter, or build step configured.
 
 **Scrapers:** All scrapers subclass `BaseScraper` (in `scrapers/base.py`) which requires a `name` property and `async scrape() -> list[dict]`. Job dicts must have `title`, `url`, `source`; optional fields: `organization`, `location`, `description`, `date_posted`, `category`, `grade`, `deadline`, `salary`.
 
-**Scraping patterns:** All scrapers except Impactpool (listing only) are two-phase: collect stubs from listing/RSS pages (Phase 1), then fetch individual detail pages for enrichment (Phase 2) with rate-limiting delays. Sources are scraped broadly (not keyword-filtered); relevance comes from Claude scoring in `analyzer.py` against the profile in `digest_config.py`.
+**Scraping patterns:** All scrapers are two-phase: collect stubs from listing/RSS pages (Phase 1), then fetch individual detail pages for enrichment (Phase 2) with rate-limiting delays. Small sources are scraped broadly; the high-volume UNjobs and Impactpool keep only IT titles (`scrapers/keywords.py`); relevance comes from Claude scoring in `analyzer.py` against the profile in `digest_config.py`.
 
 **Scheduler:** `scheduler.py` → APScheduler cron trigger, calls `run_all_scrapers`.
 
@@ -50,7 +50,7 @@ No tests, linter, or build step configured.
 
 **NATO** (`scrapers/nato.py`): RSS feeds configured in `NATO_RSS_FEEDS` with job field and location filters as URL params. Detail pages use Taleo's hidden `input#initialHistory` field — a `!|!` delimited string containing salary, grade, deadline, location, org, and URL-encoded HTML description (split at `!*!`).
 
-**UNjobs** (`scrapers/unjobs.py`): Listing entries are `div.job` with `a.jtitle`, org text line, and `<time datetime>` (last update). Pages are newest-first (~150 jobs/day); the scraper walks `?page=N` until entries are older than `MAX_AGE_DAYS` (site serves at most 40 pages). Detail pages have descriptions in `div.fp-snippet`. Uses browser-like headers to avoid bot detection.
+**UNjobs** (`scrapers/unjobs.py`): Listing entries are `div.job` with `a.jtitle`, org text line, and `<time datetime>` (last update). Pages are newest-first (~150 jobs/day); the scraper walks `?page=N` until entries are older than `MAX_AGE_DAYS` (site serves at most 40 pages), keeping only titles that pass `keywords.is_it_title`. Detail pages have descriptions in `div.fp-snippet`. Uses browser-like headers to avoid bot detection.
 
 **EuroBrussels** (`scrapers/eurobrussels.py`): `/job_search` only shows the latest jobs; each `/job_search/category/<value>` page lists all jobs in that category (values from `input[name="category[]"]`). Cards are `ul.searchList > li`; full text in `div.jobDisplay` on `/job_display/<id>`. Deadlines have no year ("25 November") and are converted to the next such date.
 
@@ -58,7 +58,7 @@ No tests, linter, or build step configured.
 
 **INTERPOL** (`scrapers/interpol.py`): SAP SuccessFactors site `209400.jobs2web.com`. `/search/?startrow=N` gives `tr.data-row` rows (25/page); job pages have `span.jobdescription`, `itemprop=datePosted`, and a "Deadline for applications: <date>" line. Don't use the RSS: `/services/` is disallowed in robots.txt.
 
-**Impactpool** (`scrapers/impactpool.py`): `/search?page=N&per_page=100`, newest first, empty page = end. Cards `div.job > a[href^="/jobs/"]` with `h3` title and three `div[type=bodyEmphasis]` lines (org, location, grade). Public, no login.
+**Impactpool** (`scrapers/impactpool.py`): `/search?page=N&per_page=100`, newest first, empty page = end. Cards `div.job > a[href^="/jobs/"]` with `h3` title and three `div[type=bodyEmphasis]` lines (org, location, grade). Only titles matching `IT_TITLE`/`IT_KEYWORDS` (~9%) are kept; their job pages give the description (`div.main-content`) and the "Application deadline: <Month D, YYYY>" line. Public, no login.
 
 ## Relevance profile
 

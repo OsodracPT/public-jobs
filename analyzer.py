@@ -46,6 +46,8 @@ CLAUDE_CLI = os.environ.get("CLAUDE_CLI", shutil.which("claude") or "/home/moltb
 CLAUDE_MODEL = os.environ.get("CLAUDE_SCORE_MODEL", "haiku")
 CLAUDE_TIMEOUT = int(os.environ.get("CLAUDE_SCORE_TIMEOUT", "600"))
 BATCH_SIZE = int(os.environ.get("CLAUDE_BATCH_SIZE", "150"))
+# Description excerpt per job: long enough to get past the org blurb into the duties.
+DESC_CHARS = 1500
 
 SCORER_SYSTEM_PROMPT = (
     "You are a JSON-only job-scoring service. The user message contains a "
@@ -66,11 +68,11 @@ def _build_batch_prompt(profile: str, jobs: list[dict]) -> str:
         "Reply with EXACTLY this JSON shape, no other text:",
         '{"items":[{"id":<int>,"score":<int 0-10>,"reason":"<=20 words"}, ...]}',
         "",
-        "JOBS (id|title|organization|location|grade|source|short_description):",
+        "JOBS (id|title|organization|location|grade|source|description excerpt):",
     ]
     for j in jobs:
         desc = (j.get("description") or "").strip()
-        desc = " ".join(desc.split())[:280]
+        desc = " ".join(desc.split())[:DESC_CHARS].replace("|", "/")
         title = (j.get("title") or "").replace("|", "/")
         org = (j.get("organization") or "").replace("|", "/")
         loc = (j.get("location") or "").replace("|", "/")

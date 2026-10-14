@@ -16,7 +16,7 @@ public-jobs/
 │   ├── eurobrussels.py     # EuroBrussels.com category scraper
 │   ├── emsa.py             # EMSA vacancies RSS + notice pages
 │   ├── interpol.py         # INTERPOL careers (SuccessFactors) search pages
-│   └── impactpool.py       # Impactpool.org search listing (no detail pages)
+│   └── impactpool.py       # Impactpool.org, IT-keyword titles only
 ├── scheduler.py            # Weekly refresh scheduler (APScheduler)
 ├── static/
 │   └── app.js              # Frontend JS (search, filters, rendering)
@@ -57,11 +57,11 @@ docker compose up -d --build
 | Source | Method | Notes |
 |--------|--------|-------|
 | NATO Taleo | RSS feeds + detail pages | Multiple feeds by job field and location. Two-phase: RSS stubs then detail page enrichment for salary, grade, deadline. |
-| UNjobs.org | HTML scraping + detail pages | Server-rendered listing pages, newest first. Two-phase: walks listing pages back `MAX_AGE_DAYS` (all UN jobs, unfiltered), then vacancy pages for descriptions. |
+| UNjobs.org | HTML scraping + detail pages | Server-rendered listing pages, newest first. Two-phase: walks listing pages back `MAX_AGE_DAYS` keeping only IT titles (`scrapers/keywords.py`, ~10%), then their vacancy pages for descriptions. |
 | EuroBrussels | HTML scraping + detail pages | Every category page (whole site, ~100 jobs), then `/job_display/<id>` for descriptions. |
 | EMSA | RSS feed + notice pages | Open calls from the EMSA recruitment RSS; notice pages give grade, unit, duties and requirements. |
 | INTERPOL | HTML scraping + detail pages | SuccessFactors career site search pages (all posts), then job pages for description and deadline. RSS is under robots-disallowed `/services/`. |
-| Impactpool | HTML listing only | ~3,500 IO/EU/NGO posts, 100 per search page. Successor of Jobs-IO.de (German Foreign Office job pool). No detail pages; title/org/location/grade only. |
+| Impactpool | HTML scraping | ~3,500 IO/EU/NGO posts, 100 per search page. Successor of Jobs-IO.de (German Foreign Office job pool). Only titles matching IT keywords (~9%) are kept, then their job pages are fetched for description and deadline. |
 
 The same post often appears on several sources (Impactpool ↔ UNjobs, INTERPOL, EMSA, EuroBrussels). After each scrape `database.mark_duplicates()` flags copies via `duplicate_of`; the row from the source listed first in `SCRAPERS` (`app.py`) is kept. Flagged rows are not scored and are hidden from search, stats and the digest.
 
