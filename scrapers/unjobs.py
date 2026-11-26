@@ -38,6 +38,7 @@ DETAIL_DELAY = 0.5   # Seconds between detail page requests
 
 class UNJobsScraper(BaseScraper):
     name = "unjobs"
+    full_listing = False  # walks only the last MAX_AGE_DAYS of listing pages
 
     def __init__(self, max_age_days: int = MAX_AGE_DAYS):
         self.max_age_days = max_age_days
@@ -63,6 +64,7 @@ class UNJobsScraper(BaseScraper):
                     resp.raise_for_status()
                     page_jobs = self._parse_listing_page(resp.text)
                 except Exception as e:
+                    self.listing_complete = False
                     logger.warning(f"UNjobs page {page_num} failed: {e}")
                     continue
                 if not page_jobs:

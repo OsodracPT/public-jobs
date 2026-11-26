@@ -11,6 +11,7 @@ runs an initial scrape, and schedules weekly updates.
 import asyncio
 import logging
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query
@@ -18,7 +19,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from database import (init_db, upsert_jobs, log_scrape, search_jobs, get_stats, get_job,
-                      cleanup_expired_jobs, mark_duplicates)
+                      cleanup_expired_jobs, mark_duplicates, prune_unseen_jobs)
 from scrapers import (NATOScraper, UNJobsScraper, EuroBrusselsScraper, EMSAScraper,
                       InterpolScraper, ImpactpoolScraper)
 from scheduler import start_scheduler, stop_scheduler
@@ -53,10 +54,21 @@ async def run_all_scrapers():
     for scraper in SCRAPERS:
         try:
             logger.info(f"Scraping {scraper.name}...")
+            # SQLite datetime('now') format, so it compares with updated_at
+            started = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+            scraper.listing_complete = True
             jobs = await scraper.scrape()
             count = upsert_jobs(jobs)
             log_scrape(scraper.name, count, "success")
             logger.info(f"  → {scraper.name}: {count} jobs stored")
+            # Posts gone from a complete listing have closed. An empty result
+            # more likely means the site layout changed, so keep the rows.
+            if scraper.full_listing and scraper.listing_complete and count:
+                pruned = prune_unseen_jobs(scraper.name, started)
+                if pruned:
+                    logger.info(f"  → {scraper.name}: pruned {pruned} posts no longer listed")
+            elif scraper.full_listing:
+                logger.warning(f"  → {scraper.name}: incomplete listing, not pruning")
         except Exception as e:
             logger.error(f"  → {scraper.name} FAILED: {e}")
             log_scrape(scraper.name, 0, "error", str(e))

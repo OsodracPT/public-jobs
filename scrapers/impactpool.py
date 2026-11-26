@@ -70,6 +70,7 @@ class ImpactpoolScraper(BaseScraper):
                     )
                     resp.raise_for_status()
                 except Exception as e:
+                    self.listing_complete = False
                     logger.warning(f"Impactpool page {page} failed: {e}")
                     continue
                 page_jobs = self._parse_results(resp.text)
@@ -82,6 +83,10 @@ class ImpactpoolScraper(BaseScraper):
                 if page % 10 == 0:
                     logger.info(f"Impactpool page {page} → {len(jobs)}/{seen} kept so far")
                 await asyncio.sleep(REQUEST_DELAY)
+            else:
+                # Hit MAX_PAGES before the empty page that marks the end
+                self.listing_complete = False
+                logger.warning(f"Impactpool stopped at MAX_PAGES={MAX_PAGES} before the last page")
 
             for job in jobs.values():
                 await asyncio.sleep(REQUEST_DELAY)

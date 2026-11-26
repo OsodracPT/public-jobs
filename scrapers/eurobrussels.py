@@ -80,6 +80,7 @@ class EuroBrusselsScraper(BaseScraper):
                             new += 1
                     logger.info(f"EuroBrussels '{category}' → {len(page_jobs)} items ({new} new)")
                 except Exception as e:
+                    self.listing_complete = False
                     logger.warning(f"EuroBrussels category '{category}' failed: {e}")
 
             for job in jobs.values():

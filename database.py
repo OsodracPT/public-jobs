@@ -357,14 +357,46 @@ def mark_duplicates(source_priority: list[str]) -> int:
         conn.close()
 
 
+# A post with no deadline that no scrape has seen for this long is treated as
+# closed. Covers sources that don't prune unseen posts (UNjobs) and runs whose
+# prune was skipped because the listing was incomplete.
+STALE_DAYS = 30
+
+
+def prune_unseen_jobs(source: str, run_started: str) -> int:
+    """Delete `source` rows not upserted since `run_started` (UTC 'YYYY-MM-DD HH:MM:SS').
+
+    Call only after a run that returned the source's complete listing: every
+    open post was upserted, which sets updated_at, so older rows have closed.
+    """
+    conn = get_connection()
+    try:
+        cur = conn.execute(
+            "DELETE FROM jobs WHERE source = ? AND updated_at < ?", (source, run_started)
+        )
+        conn.commit()
+        return cur.rowcount
+    finally:
+        conn.close()
+
+
 def cleanup_expired_jobs() -> int:
-    """Delete jobs whose deadline has passed. Returns count of deleted rows."""
+    """Delete jobs whose deadline has passed, and deadline-less jobs unseen for
+    STALE_DAYS. Returns count of deleted rows."""
     import logging
     import re
     logger = logging.getLogger(__name__)
 
     conn = get_connection()
     try:
+        stale = conn.execute(
+            "DELETE FROM jobs WHERE deadline = '' AND updated_at < datetime('now', ?)",
+            (f"-{STALE_DAYS} days",),
+        ).rowcount
+        conn.commit()
+        if stale:
+            logger.info(f"Cleaned up {stale} jobs with no deadline unseen for {STALE_DAYS} days")
+
         rows = conn.execute(
             "SELECT id, deadline FROM jobs WHERE deadline <> ''"
         ).fetchall()
@@ -383,7 +415,7 @@ def cleanup_expired_jobs() -> int:
             conn.commit()
             logger.info(f"Cleaned up {len(expired_ids)} expired jobs")
 
-        return len(expired_ids)
+        return stale + len(expired_ids)
     finally:
         conn.close()
 

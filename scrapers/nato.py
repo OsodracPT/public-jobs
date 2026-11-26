@@ -137,6 +137,7 @@ class NATOScraper(BaseScraper):
                             jobs[item["url"]] = item
                     logger.info(f"NATO feed {feed_url[:80]}... → {len(items)} items")
                 except Exception as e:
+                    self.listing_complete = False
                     logger.warning(f"NATO feed failed: {feed_url[:80]}... → {e}")
 
             # Phase 2: fetch each detail page for salary, grade, deadline, clean description
