@@ -12,11 +12,11 @@ import json
 import logging
 import os
 import re
-import shlex
 import shutil
 import subprocess
 from datetime import datetime, timedelta
 
+import httpx
 
 import digest_config as cfg
 from database import get_connection, fetch_unscored_jobs, upsert_relevance_scores
@@ -47,12 +47,11 @@ CLAUDE_CLI = os.environ.get("CLAUDE_CLI", shutil.which("claude") or "/home/moltb
 CLAUDE_MODEL = os.environ.get("CLAUDE_SCORE_MODEL", "haiku")
 CLAUDE_TIMEOUT = int(os.environ.get("CLAUDE_SCORE_TIMEOUT", "600"))
 BATCH_SIZE = int(os.environ.get("CLAUDE_BATCH_SIZE", "150"))
-# Optional one-shot model command used instead of the claude CLI, e.g. on s1max:
-#   SCORER_CMD="sudo -n /usr/local/libexec/coder-think --model haiku"
-# It gets the system and user prompt together on stdin and must print the model's
-# raw reply (the JSON object) on stdout. coder-think caps stdin at 300 KB, so pair
-# it with CLAUDE_BATCH_SIZE=100 (~1.7 KB per job).
-SCORER_CMD = shlex.split(os.environ.get("SCORER_CMD", ""))
+# Optional OpenAI-compatible chat endpoint used instead of the claude CLI, e.g. the
+# local model server on s1max: SCORER_URL=http://127.0.0.1:8080/v1
+# SCORER_MODEL=qwen3.8-flash-next. The profile then never leaves the host.
+SCORER_URL = os.environ.get("SCORER_URL", "").rstrip("/")
+SCORER_MODEL = os.environ.get("SCORER_MODEL", "")
 # Description excerpt per job: long enough to get past the org blurb into the duties.
 DESC_CHARS = 1500
 
@@ -126,8 +125,8 @@ def _run_claude_batch(profile: str, jobs: list[dict]) -> dict[int, dict]:
     if not jobs:
         return {}
     prompt = _build_batch_prompt(profile, jobs)
-    if SCORER_CMD:
-        return _run_scorer_cmd(prompt, len(jobs))
+    if SCORER_URL:
+        return _run_openai_batch(prompt, len(jobs))
     cmd = [
         CLAUDE_CLI,
         "-p",
@@ -174,24 +173,30 @@ def _run_claude_batch(profile: str, jobs: list[dict]) -> dict[int, dict]:
     return parsed
 
 
-def _run_scorer_cmd(prompt: str, n_jobs: int) -> dict[int, dict]:
-    """Score one batch through SCORER_CMD (plain-text reply, no CLI JSON envelope)."""
+def _run_openai_batch(prompt: str, n_jobs: int) -> dict[int, dict]:
+    """Score one batch through the OpenAI-compatible SCORER_URL."""
     try:
-        proc = subprocess.run(
-            SCORER_CMD,
-            input=f"{SCORER_SYSTEM_PROMPT}\n\n{prompt}",
-            capture_output=True,
-            text=True,
+        resp = httpx.post(
+            f"{SCORER_URL}/chat/completions",
+            json={
+                "model": SCORER_MODEL,
+                "messages": [
+                    {"role": "system", "content": SCORER_SYSTEM_PROMPT},
+                    {"role": "user", "content": prompt},
+                ],
+                "temperature": 0,
+            },
             timeout=CLAUDE_TIMEOUT,
         )
-    except subprocess.TimeoutExpired:
-        logger.warning(f"scorer command timed out after {CLAUDE_TIMEOUT}s")
+        resp.raise_for_status()
+        reply = resp.json()["choices"][0]["message"]["content"] or ""
+    except (httpx.HTTPError, KeyError, IndexError, ValueError) as e:
+        logger.warning(f"scorer {SCORER_URL} failed: {e}")
         return {}
-    if proc.returncode != 0:
-        logger.warning(f"scorer command exited {proc.returncode}: {proc.stderr[:300]}")
-        return {}
-    parsed = _parse_batch_response(proc.stdout)
-    logger.info(f"scorer command: scored {len(parsed)}/{n_jobs}")
+    # Reasoning models may prefix their answer with a <think> block
+    reply = re.sub(r"<think>.*?</think>", "", reply, flags=re.DOTALL)
+    parsed = _parse_batch_response(reply)
+    logger.info(f"scorer {SCORER_MODEL}: scored {len(parsed)}/{n_jobs}")
     return parsed
 
 
